@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Марио — бонусные блоки с предметами</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Arial', sans-serif;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        canvas {
+            border: 3px solid #333;
+            border-radius: 10px;
+            box-shadow: 0 0 30px rgba(0,150,0,0.5);
+            display: block;
+            max-width: 100%;
+            height: auto;
+        }
+        .info {
+            color: white;
+            margin-top: 10px;
+            font-size: 18px;
+            letter-spacing: 2px;
+            text-align: center;
+            background: #111;
+            padding: 10px 20px;
+            border-radius: 20px;
+            border: 1px solid #4caf50;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    <div class="info">
+        🕹️ СТРЕЛКИ / WASD — движение | ПРОБЕЛ / ВВЕРХ — прыжок | R — рестарт<br>
+        🍄 Бей по бонусным блокам и собирай грибы / цветы!
+    </div>
+
+    <script>
+        (function() {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+
+            const WIDTH = 800;
+            const HEIGHT = 500;
+            canvas.width = WIDTH;
+            canvas.height = HEIGHT;
+
+            const WORLD_WIDTH = 3200;
+            const GRAVITY = 0.8;
+            const GROUND_Y = 420;
+
+            let gameOver = false;
+            let win = false;
+            let score = 0;
+            let lives = 3;
+            let cameraX = 0;
+
+            // Игрок
+            const player = {
+                x: 100,
+                y: GROUND_Y - 40,
+                width: 32,
+                height: 40,
+                velX: 0,
+                velY: 0,
+                speed: 5,
+                baseJumpPower: -13,
+                jumpPower: -13,
+                onGround: false,
+                frame: 0,
+                facing: 1,
+                invincible: false,
+                invincibleTimer: 0,
+                animTimer: 0,
+                flowerTimer: 0     // сколько кадров осталось суперпрыжку
+            };
+
+            const keys = { left: false, right: false, up: false, jump: false };
+
+            let platforms = [];
+            let coins = [];
+            let enemies = [];
+            let flag = null;
+            let particles = [];
+            let powerups = [];    // выпавшие предметы (грибы, цветы)
+
+            function buildLevel() {
+                platforms = [];
+                coins = [];
+                enemies = [];
+                particles = [];
+                powerups = [];
+                gameOver = false;
+                win = false;
+                score = 0;
+                lives = 3;
+                cameraX = 0;
+                player.x = 100;
+                player.y = GROUND_Y - 40;
+                player.velX = 0;
+                player.velY = 0;
+                player.onGround = false;
+                player.invincible = false;
+                player.invincibleTimer = 0;
+                player.facing = 1;
+                player.frame = 0;
+                player.animTimer = 0;
+                player.jumpPower = player.baseJumpPower;
+                player.flowerTimer = 0;
+
+                // Земля
+                platforms.push({ x: 0, y: GROUND_Y, width: 600, height: 20, type: 'ground' });
+                platforms.push({ x: 700, y: GROUND_Y, width: 400, height: 20, type: 'ground' });
+                platforms.push({ x: 1200, y: GROUND_Y, width: 500, height: 20, type: 'ground' });
+                platforms.push({ x: 1800, y: GROUND_Y, width: 300, height: 20, type: 'ground' });
+                platforms.push({ x: 2200, y: GROUND_Y, width: 1000, height: 20, type: 'ground' });
+
+                // Кирпичные платформы
+                platforms.push({ x: 300, y: 340, width: 120, height: 15, type: 'brick' });
+                platforms.push({ x: 500, y: 280, width: 100, height: 15, type: 'brick' });
+                platforms.push({ x: 750, y: 320, width: 130, height: 15, type: 'brick' });
+                platforms.push({ x: 950, y: 250, width: 120, height: 15, type: 'brick' });
+                platforms.push({ x: 1100, y: 300, width: 80, height: 15, type: 'brick' });
+                platforms.push({ x: 1350, y: 340, width: 150, height: 15, type: 'brick' });
+                platforms.push({ x: 1600, y: 270, width: 100, height: 15, type: 'brick' });
+                platforms.push({ x: 1900, y: 330, width: 110, height: 15, type: 'brick' });
+                platforms.push({ x: 2100, y: 280, width: 100, height: 15, type: 'brick' });
+                platforms.push({ x: 2400, y: 320, width: 130, height: 15, type: 'brick' });
+                platforms.push({ x: 2650, y: 260, width: 110, height: 15, type: 'brick' });
+
+                // Лестница
+                platforms.push({ x: 2850, y: 340, width: 80, height: 15, type: 'brick' });
+                platforms.push({ x: 2930, y: 280, width: 80, height: 15, type: 'brick' });
+                platforms.push({ x: 2850, y: 220, width: 80, height: 15, type: 'brick' });
+
+                // Бонусные блоки (теперь с предметами)
+                platforms.push({ x: 320, y: 290, width: 32, height: 32, type: 'bonus', active: true, hitAnim: 0, cooldown: 0 });
+                platforms.push({ x: 760, y: 270, width: 32, height: 32, type: 'bonus', active: true, hitAnim: 0, cooldown: 0 });
+                platforms.push({ x: 1400, y: 290, width: 32, height: 32, type: 'bonus', active: true, hitAnim: 0, cooldown: 0 });
+                platforms.push({ x: 2120, y: 230, width: 32, height: 32, type: 'bonus', active: true, hitAnim: 0, cooldown: 0 });
+                platforms.push({ x: 2670, y: 210, width: 32, height: 32, type: 'bonus', active: true, hitAnim: 0, cooldown: 0 });
+
+                // Монеты (стационарные)
+                const coinPositions = [
+                    { x: 200, y: 380 }, { x: 240, y: 380 }, { x: 280, y: 380 },
+                    { x: 330, y: 300 }, { x: 370, y: 300 },
+                    { x: 530, y: 240 }, { x: 560, y: 240 },
+                    { x: 780, y: 280 }, { x: 810, y: 280 }, { x: 840, y: 280 },
+                    { x: 980, y: 210 }, { x: 1010, y: 210 },
+                    { x: 1120, y: 260 },
+                    { x: 1380, y: 300 }, { x: 1410, y: 300 }, { x: 1440, y: 300 },
+                    { x: 1630, y: 230 },
+                    { x: 1930, y: 290 }, { x: 1960, y: 290 },
+                    { x: 2130, y: 240 }, { x: 2160, y: 240 },
+                    { x: 2430, y: 280 }, { x: 2460, y: 280 },
+                    { x: 2680, y: 220 },
+                    { x: 2870, y: 300 }, { x: 2900, y: 300 },
+                    { x: 2950, y: 240 },
+                    { x: 2870, y: 180 }, { x: 2900, y: 180 },
+                ];
+                coinPositions.forEach(pos => {
+                    coins.push({
+                        x: pos.x, y: pos.y, width: 16, height: 16,
+                        collected: false, animOffset: Math.random() * Math.PI * 2
+                    });
+                });
+
+                // Враги
+                enemies.push({ x: 450, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.5, type: 'goomba', alive: true });
+                enemies.push({ x: 650, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.2, type: 'goomba', alive: true });
+                enemies.push({ x: 900, y: GROUND_Y - 30, width: 30, height: 30, velX: 1.5, type: 'goomba', alive: true });
+                enemies.push({ x: 1050, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.8, type: 'goomba', alive: true });
+                enemies.push({ x: 1300, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.4, type: 'goomba', alive: true });
+                enemies.push({ x: 1500, y: GROUND_Y - 30, width: 30, height: 30, velX: 1.6, type: 'goomba', alive: true });
+                enemies.push({ x: 1750, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.3, type: 'goomba', alive: true });
+                enemies.push({ x: 2000, y: GROUND_Y - 30, width: 30, height: 30, velX: 1.7, type: 'goomba', alive: true });
+                enemies.push({ x: 2300, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.5, type: 'goomba', alive: true });
+                enemies.push({ x: 2500, y: GROUND_Y - 30, width: 30, height: 30, velX: 1.4, type: 'goomba', alive: true });
+                enemies.push({ x: 2700, y: GROUND_Y - 30, width: 30, height: 30, velX: -1.6, type: 'goomba', alive: true });
+
+                // Флаг
+                flag = {
+                    x: 3050, y: GROUND_Y - 120, width: 20, height: 120,
+                    poleWidth: 8, flagWidth: 40, flagHeight: 30
+                };
+            }
+
+            function spawnParticles(x, y, color, count = 8) {
+                for (let i = 0; i < count; i++) {
+                    particles.push({
+                        x: x, y: y,
+                        velX: (Math.random() - 0.5) * 6,
+                        velY: (Math.random() - 0.5) * 6 - 3,
+                        size: Math.random() * 6 + 2,
+                        color: color,
+                        life: 30 + Math.random() * 20
+                    });
+                }
+            }
+
+            // Активация бонусного блока: выпадает случайный предмет
+            function activateBonusBlock(pl) {
+                if (!pl.active || pl.cooldown > 0) return;
+                pl.cooldown = 25;
+                pl.hitAnim = 8;
+                // Случайный предмет
+                const r = Math.random();
+                if (r < 0.6) {          // 60% – монетка
+                    coins.push({
+                        x: pl.x + pl.width / 2 - 8,
+                        y: pl.y - 12,
+                        width: 16, height: 16,
+                        collected: false,
+                        animOffset: Math.random() * Math.PI * 2,
+                        velY: -5,
+                        life: 20
+                    });
+                } else if (r < 0.85) {   // 25% – гриб (+1 жизнь)
+                    powerups.push({
+                        x: pl.x + pl.width / 2 - 10,
+                        y: pl.y - 12,
+                        width: 20, height: 20,
+                        type: 'mushroom',
+                        velY: -4,
+                        velX: (Math.random() > 0.5 ? 1.5 : -1.5),
+                        onGround: false,
+                        life: 180
+                    });
+                } else {                 // 15% – цветок (суперпрыжок на 10 секунд)
+                    powerups.push({
+                        x: pl.x + pl.width / 2 - 10,
+                        y: pl.y - 12,
+                        width: 20, height: 20,
+                        type: 'flower',
+                        velY: -4,
+                        velX: (Math.random() > 0.5 ? 1.5 : -1.5),
+                        onGround: false,
+                        life: 180
+                    });
+                }
+                spawnParticles(pl.x + pl.width / 2, pl.y, '#FFD700', 6);
+                pl.active = false;
+                pl.type = 'bonus_empty';
+            }
+
+            function applyPowerup(p) {
+                if (p.type === 'mushroom') {
+                    lives++;
+                    spawnParticles(p.x + p.width/2, p.y + p.height/2, '#00FF00', 15);
+                } else if (p.type === 'flower') {
+                    player.flowerTimer = 600; // 10 секунд при 60 fps
+                    player.jumpPower = player.baseJumpPower - 4; // ещё выше прыжок
+                    spawnParticles(p.x + p.width/2, p.y + p.height/2, '#FF69B4', 15);
+                }
+            }
+
+            window.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'Left' || e.key === 'a' || e.key === 'A' || e.key === 'ф' || e.key === 'Ф') {
+                    keys.left = true; e.preventDefault();
+                }
+                if (e.key === 'ArrowRight' || e.key === 'Right' || e.key === 'd' || e.key === 'D' || e.key === 'в' || e.key === 'В') {
+                    keys.right = true; e.preventDefault();
+                }
+                if (e.key === 'ArrowUp' || e.key === 'Up' || e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц' || e.key === ' ') {
+                    keys.jump = true; keys.up = true; e.preventDefault();
+                }
+                if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') {
+                    buildLevel(); e.preventDefault();
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'Left' || e.key === 'a' || e.key === 'A' || e.key === 'ф' || e.key === 'Ф') {
+                    keys.left = false; e.preventDefault();
+                }
+                if (e.key === 'ArrowRight' || e.key === 'Right' || e.key === 'd' || e.key === 'D' || e.key === 'в' || e.key === 'В') {
+                    keys.right = false; e.preventDefault();
+                }
+                if (e.key === 'ArrowUp' || e.key === 'Up' || e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц' || e.key === ' ') {
+                    keys.jump = false; keys.up = false; e.preventDefault();
+                }
+            });
+
+            function rectCollision(r1, r2) {
+                return !(r2.x > r1.x + r1.width || r2.x + r2.width < r1.x ||
+                         r2.y > r1.y + r1.height || r2.y + r2.height < r1.y);
+            }
+
+            function update() {
+                if (gameOver || win) return;
+
+                // Таймер цветка
+                if (player.flowerTimer > 0) {
+                    player.flowerTimer--;
+                    if (player.flowerTimer <= 0) {
+                        player.jumpPower = player.baseJumpPower;
+                    }
+                }
+
+                // Движение игрока
+                if (keys.left) { player.velX = -player.speed; player.facing = -1; }
+                else if (keys.right) { player.velX = player.speed; player.facing = 1; }
+                else { player.velX = 0; }
+
+                if (keys.jump && player.onGround) {
+                    player.velY = player.jumpPower;
+                    player.onGround = false;
+                    keys.jump = false;
+                }
+
+                player.velY += GRAVITY;
+                if (player.velY > 15) player.velY = 15;
+
+                player.x += player.velX;
+                player.y += player.velY;
+
+                if (player.x < 0) player.x = 0;
+                if (player.x + player.width > WORLD_WIDTH) player.x = WORLD_WIDTH - player.width;
+                if (player.y > HEIGHT + 100) { loseLife(); return; }
+
+                // Коллизия с платформами
+                player.onGround = false;
+                for (let pl of platforms) {
+                    let pRect = { x: player.x, y: player.y, width: player.width, height: player.height };
+                    let plRect = { x: pl.x, y: pl.y, width: pl.width, height: pl.height };
+                    if (rectCollision(pRect, plRect)) {
+                        let overlapLeft = (player.x + player.width) - pl.x;
+                        let overlapRight = (pl.x + pl.width) - player.x;
+                        let overlapTop = (player.y + player.height) - pl.y;
+                        let overlapBottom = (pl.y + pl.height) - player.y;
+
+                        let minOverlapX = Math.min(overlapLeft, overlapRight);
+                        let minOverlapY = Math.min(overlapTop, overlapBottom);
+
+                        if (minOverlapX < minOverlapY) {
+                            if (overlapLeft < overlapRight) player.x = pl.x - player.width;
+                            else player.x = pl.x + pl.width;
+                            player.velX = 0;
+                        } else {
+                            if (overlapTop < overlapBottom) {
+                                player.y = pl.y - player.height;
+                                player.velY = 0;
+                                player.onGround = true;
+                            } else {
+                                player.y = pl.y + pl.height;
+                                player.velY = 0;
+                                if (pl.type === 'bonus' && pl.active) activateBonusBlock(pl);
+                            }
+                        }
+                    }
+                }
+
+                // Анимация
+                if (player.onGround && Math.abs(player.velX) > 0) {
+                    player.animTimer++;
+                    if (player.animTimer > 6) { player.frame = (player.frame + 1) % 4; player.animTimer = 0; }
+                } else if (player.onGround) { player.frame = 0; player.animTimer = 0; }
+                else { player.frame = 2; }
+
+                if (player.invincible) {
+                    player.invincibleTimer--;
+                    if (player.invincibleTimer <= 0) player.invincible = false;
+                }
+
+                // Враги
+                for (let enemy of enemies) {
+                    if (!enemy.alive) continue;
+                    enemy.x += enemy.velX;
+
+                    let enemyOnGround = false;
+                    for (let pl of platforms) {
+                        let eRect = { x: enemy.x, y: enemy.y, width: enemy.width, height: enemy.height };
+                        let plRect = { x: pl.x, y: pl.y, width: pl.width, height: pl.height };
+                        if (rectCollision(eRect, plRect) && enemy.y + enemy.height >= pl.y && enemy.y + enemy.height <= pl.y + pl.height + 10) {
+                            enemyOnGround = true;
+                            enemy.y = pl.y - enemy.height;
+                        }
+                    }
+                    if (!enemyOnGround) enemy.y += 5;
+
+                    if (enemy.x < 0) { enemy.x = 0; enemy.velX *= -1; }
+                    if (enemy.x + enemy.width > WORLD_WIDTH) { enemy.x = WORLD_WIDTH - enemy.width; enemy.velX *= -1; }
+
+                    let pRect = { x: player.x, y: player.y, width: player.width, height: player.height };
+                    let eRect = { x: enemy.x, y: enemy.y, width: enemy.width, height: enemy.height };
+                    if (rectCollision(pRect, eRect) && !player.invincible) {
+                        if (player.velY > 0 && player.y + player.height - enemy.y < 20) {
+                            enemy.alive = false;
+                            player.velY = -8;
+                            score += 100;
+                            spawnParticles(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2, '#8B4513', 10);
+                        } else {
+                            loseLife();
+                        }
+                    }
+                }
+                enemies = enemies.filter(e => e.alive || e.y < HEIGHT + 50);
+
+                // Монеты и предметы
+                for (let i = coins.length - 1; i >= 0; i--) {
+                    let coin = coins[i];
+                    if (coin.collected) { coins.splice(i, 1); continue; }
+                    if (coin.life !== undefined) {
+                        coin.y += coin.velY;
+                        coin.velY += 0.3;
+                        coin.life--;
+                        if (coin.life <= 0) { coins.splice(i, 1); continue; }
+                    }
+                    let pRect = { x: player.x, y: player.y, width: player.width, height: player.height };
+                    let cRect = { x: coin.x, y: coin.y, width: coin.width, height: coin.height };
+                    if (rectCollision(pRect, cRect)) {
+                        coin.collected = true;
+                        score += 50;
+                        spawnParticles(coin.x + coin.width / 2, coin.y + coin.height / 2, '#FFD700', 6);
+                        coins.splice(i, 1);
+                    }
+                }
+
+                // Бонусные предметы (грибы, цветы)
+                for (let i = powerups.length - 1; i >= 0; i--) {
+                    let p = powerups[i];
+                    // Физика предмета
+                    p.velY += GRAVITY;
+                    p.x += p.velX;
+                    p.y += p.velY;
+                    p.life--;
+
+                    // Проверка земли и платформ
+                    p.onGround = false;
+                    for (let pl of platforms) {
+                        if (rectCollision(
+                            {x: p.x, y: p.y, width: p.width, height: p.height},
+                            {x: pl.x, y: pl.y, width: pl.width, height: pl.height}
+                        )) {
+                            if (p.velY > 0 && p.y + p.height - pl.y < 10) {
+                                p.y = pl.y - p.height;
+                                p.velY = 0;
+                                p.velX *= 0.95;  // замедление
+                                p.onGround = true;
+                            }
+                        }
+                    }
+                    if (p.y > HEIGHT + 50 || p.life <= 0) {
+                        powerups.splice(i, 1);
+                        continue;
+                    }
+
+                    // Подбор игроком
+                    let pRect = { x: player.x, y: player.y, width: player.width, height: player.height };
+                    let puRect = { x: p.x, y: p.y, width: p.width, height: p.height };
+                    if (rectCollision(pRect, puRect)) {
+                        applyPowerup(p);
+                        powerups.splice(i, 1);
+                    }
+                }
+
+                // Флаг
+                if (flag) {
+                    let pRect = { x: player.x, y: player.y, width: player.width, height: player.height };
+                    let fRect = { x: flag.x, y: flag.y, width: flag.poleWidth, height: flag.height };
+                    if (rectCollision(pRect, fRect)) {
+                        win = true; score += 1000;
+                        spawnParticles(flag.x, flag.y + flag.height / 2, '#FF4500', 25);
+                    }
+                }
+
+                // Частицы и таймеры платформ
+                for (let p of particles) { p.x += p.velX; p.y += p.velY; p.velY += 0.2; p.life--; }
+                particles = particles.filter(p => p.life > 0);
+                for (let pl of platforms) {
+                    if (pl.hitAnim > 0) pl.hitAnim--;
+                    if (pl.cooldown > 0) pl.cooldown--;
+                }
+
+                let targetCamX = player.x - WIDTH / 2 + player.width / 2;
+                targetCamX = Math.max(0, Math.min(targetCamX, WORLD_WIDTH - WIDTH));
+                cameraX += (targetCamX - cameraX) * 0.1;
+            }
+
+            function loseLife() {
+                if (player.invincible) return;
+                lives--;
+                spawnParticles(player.x + player.width / 2, player.y + player.height / 2, '#FF0000', 15);
+                if (lives <= 0) {
+                    gameOver = true;
+                } else {
+                    player.x = 100; player.y = GROUND_Y - 40;
+                    player.velX = 0; player.velY = 0;
+                    player.invincible = true; player.invincibleTimer = 90;
+                    player.flowerTimer = 0; player.jumpPower = player.baseJumpPower;
+                    cameraX = 0;
+                }
+            }
+
+            function draw() {
+                // Небо
+                let gradient = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+                gradient.addColorStop(0, '#4a90d9');
+                gradient.addColorStop(0.7, '#87CEEB');
+                gradient.addColorStop(1, '#b0e0e6');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+                // Облака
+                ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                for (let i = 0; i < 8; i++) {
+                    let cloudX = (i * 400 + 100 - cameraX * 0.3) % (WIDTH + 200) - 100;
+                    drawCloud(cloudX, 50 + i * 25);
+                }
+
+                ctx.save();
+                ctx.translate(-cameraX, 0);
+
+                // Горы
+                ctx.fillStyle = '#6b8e6b';
+                for (let i = 0; i < 10; i++) drawMountain(i * 350, GROUND_Y, 80, 60);
+
+                // Платформы
+                for (let pl of platforms) {
+                    let offsetY = pl.hitAnim ? -pl.hitAnim / 2 : 0;
+                    if (pl.type === 'ground') {
+                        ctx.fillStyle = '#8B5A2B'; ctx.fillRect(pl.x, pl.y + offsetY, pl.width, pl.height);
+                        ctx.fillStyle = '#6B4226'; ctx.fillRect(pl.x, pl.y + offsetY, pl.width, 5);
+                        ctx.fillStyle = '#4CAF50'; ctx.fillRect(pl.x, pl.y - 4 + offsetY, pl.width, 8);
+                        ctx.fillStyle = '#45a049';
+                        for (let gx = pl.x; gx < pl.x + pl.width; gx += 12) ctx.fillRect(gx, pl.y - 6 + offsetY, 6, 6);
+                    } else if (pl.type === 'brick') {
+                        ctx.fillStyle = '#CD853F'; ctx.fillRect(pl.x, pl.y + offsetY, pl.width, pl.height);
+                        ctx.fillStyle = '#A0522D'; ctx.fillRect(pl.x, pl.y + offsetY, pl.width, 4);
+                        ctx.fillStyle = '#8B4513';
+                        for (let bx = pl.x; bx < pl.x + pl.width; bx += 20) {
+                            ctx.fillRect(bx + 2, pl.y + 2 + offsetY, 16, 4);
+                            ctx.fillRect(bx + 2, pl.y + 8 + offsetY, 16, 4);
+                        }
+                    } else if (pl.type === 'bonus' || pl.type === 'bonus_empty') {
+                        let x = pl.x, y = pl.y + offsetY, w = pl.width, h = pl.height;
+                        if (pl.type === 'bonus') {
+                            ctx.fillStyle = '#FFA500'; ctx.fillRect(x, y, w, h);
+                            ctx.fillStyle = '#FFD700'; ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
+                            ctx.fillStyle = '#FFF'; ctx.font = 'bold 20px Arial';
+                            ctx.textAlign = 'center'; ctx.fillText('?', x + w / 2, y + h / 2 + 7);
+                            ctx.textAlign = 'start';
+                        } else {
+                            ctx.fillStyle = '#6B4226'; ctx.fillRect(x, y, w, h);
+                            ctx.fillStyle = '#4a2e1b'; ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
+                        }
+                        ctx.strokeStyle = '#333'; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+                    }
+                }
+
+                // Монеты
+                for (let coin of coins) {
+                    if (coin.collected) continue;
+                    let bob = coin.life !== undefined ? 0 : Math.sin(Date.now() / 200 + coin.animOffset) * 2;
+                    ctx.fillStyle = '#FFD700';
+                    ctx.beginPath();
+                    ctx.ellipse(coin.x + coin.width / 2, coin.y + coin.height / 2 + bob, coin.width / 2, coin.height / 2.5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#FFC107';
+                    ctx.beginPath();
+                    ctx.ellipse(coin.x + coin.width / 2 - 2, coin.y + coin.height / 2 + bob - 1, coin.width / 4, coin.height / 4, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Предметы (грибы, цветы)
+                for (let p of powerups) {
+                    if (p.type === 'mushroom') {
+                        // Гриб
+                        ctx.fillStyle = '#FF0000';
+                        ctx.beginPath();
+                        ctx.ellipse(p.x + p.width/2, p.y + p.height/2, p.width/2, p.height/2.5, 0, Math.PI, 0);
+                        ctx.fill();
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(p.x + p.width/2 - 4, p.y + 2, 8, 8);
+                        ctx.fillStyle = '#000';
+                        ctx.fillRect(p.x + p.width/2 - 2, p.y + 4, 4, 4);
+                    } else if (p.type === 'flower') {
+                        // Цветок
+                        ctx.fillStyle = '#FF69B4';
+                        ctx.beginPath();
+                        ctx.arc(p.x + p.width/2, p.y + p.height/2, p.width/2.5, 0, Math.PI*2);
+                        ctx.fill();
+                        ctx.fillStyle = '#FFFF00';
+                        ctx.beginPath();
+                        ctx.arc(p.x + p.width/2, p.y + p.height/2, p.width/5, 0, Math.PI*2);
+                        ctx.fill();
+                    }
+                }
+
+                // Враги
+                for (let enemy of enemies) {
+                    if (!enemy.alive) continue;
+                    ctx.fillStyle = '#8B4513';
+                    ctx.beginPath();
+                    ctx.ellipse(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2, enemy.width / 2, enemy.height / 2.2, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#A0522D';
+                    ctx.beginPath();
+                    ctx.ellipse(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2 - 4, enemy.width / 3, enemy.height / 4, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#3e2723';
+                    ctx.fillRect(enemy.x + 5, enemy.y + enemy.height - 6, 7, 6);
+                    ctx.fillRect(enemy.x + enemy.width - 12, enemy.y + enemy.height - 6, 7, 6);
+                    ctx.fillStyle = 'white';
+                    ctx.beginPath(); ctx.arc(enemy.x + 8, enemy.y + 10, 5, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(enemy.x + enemy.width - 8, enemy.y + 10, 5, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = 'black';
+                    ctx.beginPath(); ctx.arc(enemy.x + 9 - enemy.velX, enemy.y + 11, 2.5, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(enemy.x + enemy.width - 7 - enemy.velX, enemy.y + 11, 2.5, 0, Math.PI * 2); ctx.fill();
+                }
+
+                // Флаг
+                if (flag) {
+                    ctx.fillStyle = '#8B8B83'; ctx.fillRect(flag.x, flag.y, flag.poleWidth, flag.height);
+                    ctx.fillStyle = '#FFD700'; ctx.beginPath(); ctx.arc(flag.x + flag.poleWidth / 2, flag.y, 10, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#FF4500';
+                    ctx.beginPath();
+                    ctx.moveTo(flag.x + flag.poleWidth, flag.y + 5);
+                    ctx.lineTo(flag.x + flag.poleWidth + flag.flagWidth, flag.y + flag.flagHeight / 2);
+                    ctx.lineTo(flag.x + flag.poleWidth, flag.y + flag.flagHeight);
+                    ctx.closePath(); ctx.fill();
+                    ctx.fillStyle = 'white'; ctx.font = '16px Arial';
+                    ctx.fillText('★', flag.x + flag.poleWidth + 8, flag.y + flag.flagHeight / 2 + 5);
+                }
+
+                // Частицы
+                for (let p of particles) {
+                    ctx.fillStyle = p.color;
+                    ctx.globalAlpha = p.life / 50;
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+                }
+                ctx.globalAlpha = 1;
+
+                // Марио
+                if (!player.invincible || Math.floor(Date.now() / 100) % 2 === 0) {
+                    drawMario(player.x, player.y, player.width, player.height, player.facing, player.frame);
+                }
+
+                ctx.restore();
+
+                // HUD
+                ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(10, 10, 280, 80);
+                ctx.strokeStyle = '#FFD700'; ctx.lineWidth = 2; ctx.strokeRect(10, 10, 280, 80);
+                ctx.fillStyle = 'white'; ctx.font = 'bold 18px "Courier New", monospace';
+                ctx.fillText(`⭐ Счёт: ${score}`, 25, 38);
+                ctx.fillText(`❤️ Жизни: ${lives}`, 25, 62);
+                if (player.flowerTimer > 0) {
+                    ctx.fillStyle = '#FF69B4';
+                    ctx.fillText(`🌸 Суперпрыжок: ${Math.ceil(player.flowerTimer/60)}с`, 25, 82);
+                }
+
+                if (gameOver) {
+                    ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+                    ctx.fillStyle = '#FF4444'; ctx.font = 'bold 42px "Arial"'; ctx.textAlign = 'center';
+                    ctx.fillText('ИГРА ОКОНЧЕНА', WIDTH / 2, HEIGHT / 2 - 20);
+                    ctx.fillStyle = 'white'; ctx.font = '22px "Arial"'; 
+                    ctx.fillText('Нажми R для рестарта', WIDTH / 2, HEIGHT / 2 + 40);
+                    ctx.textAlign = 'start';
+                }
+                if (win) {
+                    ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+                    ctx.fillStyle = '#FFD700'; ctx.font = 'bold 48px "Arial"'; ctx.textAlign = 'center';
+                    ctx.fillText('ПОБЕДА!', WIDTH / 2, HEIGHT / 2 - 30);
+                    ctx.fillStyle = 'white'; ctx.font = '24px "Arial"';
+                    ctx.fillText(`Счёт: ${score}`, WIDTH / 2, HEIGHT / 2 + 20);
+                    ctx.fillText('Нажми R для новой игры', WIDTH / 2, HEIGHT / 2 + 55);
+                    ctx.textAlign = 'start';
+                }
+            }
+
+            function drawMario(x, y, w, h, facing, frame) {
+                ctx.save();
+                if (facing === -1) { ctx.translate(x + w, y); ctx.scale(-1, 1); x = 0; y = 0; }
+                else { ctx.translate(x, y); }
+                ctx.fillStyle = '#1565C0'; ctx.fillRect(6, 16, w - 12, h - 20);
+                ctx.fillStyle = '#FFCC80'; ctx.fillRect(4, 2, w - 8, 14);
+                ctx.fillStyle = '#E53935'; ctx.fillRect(2, 0, w - 4, 10); ctx.fillRect(0, 4, w + 2, 6);
+                ctx.fillStyle = 'white'; ctx.fillRect(10, 5, 6, 5); ctx.fillRect(18, 5, 6, 5);
+                ctx.fillStyle = '#212121'; ctx.fillRect(12, 6, 4, 4); ctx.fillRect(20, 6, 4, 4);
+                ctx.fillStyle = '#5D4037'; ctx.fillRect(14, 11, 6, 2);
+                ctx.fillStyle = '#FFCC80'; ctx.fillRect(2, 16, 6, 10); ctx.fillRect(w - 8, 16, 6, 10);
+                ctx.fillStyle = 'white'; ctx.fillRect(1, 24, 8, 5); ctx.fillRect(w - 9, 24, 8, 5);
+                ctx.fillStyle = '#1565C0';
+                let legOffset = 0;
+                if (frame === 1 || frame === 3) legOffset = 3;
+                if (frame === 2) legOffset = -3;
+                ctx.fillRect(7, h - 10, 8, 10 + legOffset);
+                ctx.fillRect(w - 15, h - 10, 8, 10 - legOffset);
+                ctx.fillStyle = '#3E2723';
+                ctx.fillRect(5, h - 4 + legOffset, 12, 5);
+                ctx.fillRect(w - 17, h - 4 - legOffset, 12, 5);
+                ctx.restore();
+            }
+
+            function drawCloud(x, y) {
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(x, y, 25, 0, Math.PI * 2);
+                ctx.arc(x + 30, y - 10, 30, 0, Math.PI * 2);
+                ctx.arc(x + 60, y, 25, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function drawMountain(x, baseY, width, height) {
+                ctx.beginPath();
+                ctx.moveTo(x, baseY);
+                ctx.lineTo(x + width / 2, baseY - height);
+                ctx.lineTo(x + width, baseY);
+                ctx.closePath(); ctx.fill();
+                ctx.fillStyle = '#7ca57c';
+                ctx.beginPath();
+                ctx.moveTo(x + width / 4, baseY);
+                ctx.lineTo(x + width / 2, baseY - height + 10);
+                ctx.lineTo(x + width / 2 + 10, baseY);
+                ctx.closePath(); ctx.fill();
+            }
+
+            function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
+
+            buildLevel();
+            gameLoop();
+            console.log('🍄 Марио с собираемыми предметами готов! Бей по блокам и лови грибы.');
+        })();
+    </script>
+</body>
+</html>
